@@ -338,6 +338,53 @@ const path = require('path');
   ok('Change topic returns to the topic list', await z.locator('[data-topic]').count() === 6);
   ok('Change topic still sends the finish row, and no second-chance rows', posts2.filter(x => x.includes('|finish|')).length === 1 && posts2.filter(x => x.includes('|second|')).length === 0);
   ok('home shows overall progress after answering', (await z.locator('#ov').innerText()).includes('17% of the quiz'));
+  // ---- first answer: start button, why Commit is greyed out, resume a half-done topic ----
+  const ctx3 = await b.newContext({ viewport: { width: 390, height: 844 } });
+  const posts3 = []; await ctx3.route('**/docs.google.com/**', r => { posts3.push(r.request().postData() || ''); r.fulfill({ status: 200, body: '' }); });
+  const h = await ctx3.newPage(); h.on('pageerror', e => errs.push(String(e))); await h.goto(url);
+  ok('home offers a start button naming the first topic', (await h.locator('#startBtn').innerText()) === 'Start with Arrays and Searching');
+  ok('start button is visible on a phone without scrolling', await h.locator('#startBtn').evaluate(e => e.getBoundingClientRect().bottom <= window.innerHeight));
+  await h.screenshot({ path: 'shot-home-start-phone.png' });
+  await h.click('#startBtn');
+  ok('start button opens question 1 of 5 in Arrays and Searching', (await h.locator('.qmeta').innerText()).includes('Question 1 of 5') && (await h.locator('.qmeta').innerText()).includes('Arrays and Searching'));
+  const hq = async () => { const t = await h.locator('.qtext').innerText(); const c = (await h.locator('.card > pre').count()) ? (await h.locator('.card > pre').innerText()).trim() : ''; return Q.find(x => x.q === t && (x.code || '').trim() === c); };
+  let hx = await hq();
+  await h.locator(`.opt[data-i="${hx.answer}"] input`).check();
+  ok('answer without confidence: Commit stays disabled and the line says to choose how sure', await h.locator('#commit').isDisabled() && (await h.locator('#lock').innerText()).includes('choose how sure you are'));
+  await h.screenshot({ path: 'shot-need-confidence-phone.png', fullPage: true });
+  await h.locator('#conf label').first().click();
+  ok('confidence chosen: Commit opens and the line goes back', await h.locator('#commit').isEnabled() && (await h.locator('#lock').innerText()).includes('stay locked'));
+  await h.click('#commit'); await h.click('#next');
+  hx = await hq(); await h.locator(`.opt[data-i="${hx.answer}"] input`).check(); await h.locator('#conf label').first().click(); await h.click('#commit');
+  await h.click('nav [data-nav="home"]');
+  ok('home continues the half-done topic', (await h.locator('#startBtn').innerText()) === 'Continue Arrays and Searching: 3 questions left' && (await h.locator('[data-topic="search"] .meta').innerText()).includes('3 left'));
+  await h.click('[data-topic="search"]');
+  ok('resume serves only the 3 unanswered questions, numbered from 3 of 5', (await h.evaluate(() => S.queue.length)) === 3 && (await h.locator('.qmeta').innerText()).includes('Question 3 of 5'));
+  for (let i = 0; i < 3; i++) { hx = await hq(); await h.locator(`.opt[data-i="${hx.answer}"] input`).check(); await h.locator('#conf label').first().click(); await h.click('#commit'); await h.click('#next'); }
+  const hs = await h.locator('.stat b').allInnerTexts();
+  ok('summary covers all 5 questions across both visits: ' + hs.join(' | '), hs[0] === '5/5');
+  const k3 = k => posts3.filter(x => x.split(String.fromCharCode(124))[4] === k).length;
+  ok('resume: 1 start, 5 first, 1 finish row, no retry rows', k3('start') === 1 && k3('first') === 5 && k3('finish') === 1 && k3('retry') === 0);
+  // leaving during the second chance still records the finish
+  const ctx4 = await b.newContext({ viewport: { width: 390, height: 844 } });
+  const posts4 = []; await ctx4.route('**/docs.google.com/**', r => { posts4.push(r.request().postData() || ''); r.fulfill({ status: 200, body: '' }); });
+  const y = await ctx4.newPage(); await y.goto(url); await y.click('[data-topic="trees"]');
+  for (let i = 0; i < 5; i++) {
+    const t = await y.locator('.qtext').innerText(); const q = Q.find(x => x.q === t); const w = [0, 1, 2, 3].filter(k => k !== q.answer);
+    await y.locator(`.opt[data-i="${i === 0 ? w[0] : q.answer}"] input`).check(); await y.locator('#conf label').first().click(); await y.click('#commit');
+    if (i === 0) { await y.locator(`.opt[data-i="${q.answer}"] input`).check(); await y.click('#commit'); }
+    if (i < 4) await y.click('#next');
+  }
+  await y.click('#retry'); await y.click('nav [data-nav="home"]');
+  ok('a student who leaves during the second chance still has a finish row', posts4.filter(x => x.includes('|finish|')).length === 1);
+  // preview: nothing sent, separate storage
+  const ctx5 = await b.newContext({ viewport: { width: 390, height: 844 } });
+  const posts5 = []; await ctx5.route('**/docs.google.com/**', r => { posts5.push(r.request().postData() || ''); r.fulfill({ status: 200, body: '' }); });
+  const v = await ctx5.newPage(); await v.goto(url + '?preview');
+  ok('preview shows its banner', (await v.locator('#previewNote').innerText()).includes('not sent to the class sheet'));
+  await v.click('#startBtn'); { const t = await v.locator('.qtext').innerText(); const q = Q.find(x => x.q === t); await v.locator(`.opt[data-i="${q.answer}"] input`).check(); await v.locator('#conf label').first().click(); await v.click('#commit'); }
+  await v.waitForTimeout(300);
+  ok('preview sends no rows and keeps its own record', posts5.length === 0 && await v.evaluate(() => !localStorage.getItem('thinkfirst.v1') && Object.keys(JSON.parse(localStorage.getItem('thinkfirst.preview')).r).length === 1));
   for (const c of checks) console.log(c[0], c[1]);
   console.log(checks.filter(c => c[0] === 'PASS').length + ' of ' + checks.length + ' passed');
   await b.close();

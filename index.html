@@ -70,6 +70,11 @@ a{color:var(--accent)}
 .career ul{margin:.5em 0;padding-left:1.15em}
 .career li{margin:.35em 0}
 .small{font-size:.82rem}
+.need{color:var(--warn);font-weight:600}
+fieldset.want .chips{box-shadow:var(--in-sm),0 0 0 2px var(--warn)}
+.preview{margin:0 0 24px;padding:12px 18px;border-radius:16px;box-shadow:var(--in-sm);font-size:.9rem;color:var(--warn)}
+.preview a{margin-left:4px}
+.hero{margin-top:22px}
 details.road{margin:20px 0;border-radius:20px;padding:6px 20px;box-shadow:var(--up-sm)}
 details.road summary{cursor:pointer;font-weight:650;padding:12px 0}
 details.road h3{font-size:1rem;margin:1em 0 .3em}
@@ -170,7 +175,7 @@ footer{margin-top:56px;color:var(--muted);font-size:.8rem;line-height:1.5;max-wi
   </header>
   <main id="app" tabindex="-1"></main>
   <footer>
-    No name, email or roll number is collected. Each answer is sent anonymously to your teacher's class sheet so the class can see which topics need more time.
+    <span id="privacyLine">No name, email or roll number is collected. Each answer is sent anonymously to your teacher's class sheet so the class can see which topics need more time.</span>
     <span id="tWrap"><br>Teaching this class? <button class="link" id="tLogin">Teacher sign in</button></span>
   </footer>
 </div>
@@ -198,7 +203,10 @@ const CONFIG = {
 const TEACHER = { salt: "thinkfirst.teacher.v1", rounds: 150000, hash: "58bd952088a965f3ba39428fb6090c912b9c2dcdfb3964c92586130d7d3bb417" };
 const TKEY = "thinkfirst.teacher";
 const QUICK_GUESS_SECONDS = 4;
-const KEY = "thinkfirst.v1";
+/* Preview mode (open the page with ?preview): nothing is sent to the class form and progress is kept
+   under a separate key, so a teacher or the author can demo or check the app without adding rows. */
+const PREVIEW = (() => { try { return new URLSearchParams(location.search).has("preview"); } catch (e) { return false; } })();
+const KEY = PREVIEW ? "thinkfirst.preview" : "thinkfirst.v1";
 const TOPICS = window.TF_TOPICS, QUESTIONS = window.TF_QUESTIONS;
 const QBY = Object.fromEntries(QUESTIONS.map(q => [q.id, q]));
 const $ = (s, el = document) => el.querySelector(s);
@@ -251,7 +259,7 @@ const topicQs = id => QUESTIONS.filter(q => q.topic === id);
 const topicMet = (d, t) => { const qs = topicQs(t.id); return qs.length > 0 && qs.every(q => d.r[q.id]); };
 const blockedQs = (d, t) => topicQs(t.id).filter(q => d.r[q.id] && !questionPasses(d, q));
 function postRow(fields) {
-  if (!CONFIG.formAction || !CONFIG.formEntry) return;
+  if (PREVIEW || !CONFIG.formAction || !CONFIG.formEntry) return;
   try { const fd = new FormData(); fd.append(CONFIG.formEntry, fields.join("|")); fetch(CONFIG.formAction, { method: "POST", mode: "no-cors", body: fd }).catch(() => {}); } catch (e) { }
 }
 /* Topic events, sent once per student per topic so the sheet can show how many
@@ -314,6 +322,10 @@ document.querySelectorAll("nav button").forEach(b => b.addEventListener("click",
 $("#homeBtn").addEventListener("click", () => go("home"));
 $("#tLogin").addEventListener("click", () => go("login"));
 syncTeacherUi();
+if (PREVIEW) {
+  app.insertAdjacentHTML("beforebegin", `<p class="preview" id="previewNote" role="status">Preview: answers stay on this device and are not sent to the class sheet.<a href="${esc(location.pathname)}">Leave preview</a></p>`);
+  $("#privacyLine").textContent = "Preview mode: nothing you answer here is sent to the class sheet.";
+}
 
 /* ---------- diagrams (inline SVG drawn from data in questions.js) ---------- */
 function figSvg(f) {
@@ -450,13 +462,25 @@ function feedbackView() {
   });
 }
 
+/* ---------- where to start ----------
+   The topic a student is in the middle of comes first, then the first topic not started yet. */
+function nextStep(d) {
+  const info = TOPICS.map(t => { const qs = topicQs(t.id); return { t, total: qs.length, left: qs.filter(q => !d.r[q.id]).length }; });
+  const part = info.find(x => x.left > 0 && x.left < x.total);
+  if (part) return { t: part.t, label: `Continue ${part.t.name}: ${part.left} question${part.left > 1 ? "s" : ""} left` };
+  const fresh = info.find(x => x.left === x.total && x.total > 0);
+  if (fresh) return { t: fresh.t, label: Object.keys(d.r).length ? `Start ${fresh.t.name}` : `Start with ${fresh.t.name}` };
+  return null;
+}
+
 /* ---------- home ---------- */
 function home() {
-  const d = load();
+  const d = load(), nx = nextStep(d);
   const cards = TOPICS.map(t => {
     const qs = QUESTIONS.filter(q => q.topic === t.id), done = qs.filter(q => d.r[q.id]);
     const own = done.filter(q => (d.l[q.id] || d.r[q.id]).f).length;
-    const meta = done.length ? `${done.length} of ${qs.length} done, ${own} on first try` : `${qs.length} questions`;
+    const left = qs.length - done.length;
+    const meta = done.length ? `${done.length} of ${qs.length} done, ${own} on first try` + (left ? `. Tap to continue with ${left} left` : "") : `${qs.length} questions`;
     const full = qs.length > 0 && done.length === qs.length;
     return `<button class="card topic${full ? " done" : ""}" data-topic="${t.id}"><b>${esc(t.name)}</b>${full ? `<span class="badge">Completed</span>` : ""}<small>${esc(t.blurb)}</small><span class="meta">${meta}</span>${full ? `<small class="ready">Your report for finishing this topic is ready. Open My report to see our analysis.</small>` : ""}</button>`;
   }).join("");
@@ -464,26 +488,31 @@ function home() {
     <p class="kicker">Data Structures</p>
     <h1>Answer first. Help comes after.</h1>
     <p class="lead">Practice questions for Data Structures. Pick an answer. If you get it wrong, you get a hint and try again. After a few tries you see the full solution.</p>
+    ${nx ? `<div class="row hero"><button class="btn" id="startBtn" data-start="${nx.t.id}">${esc(nx.label)}</button></div>` : ""}
+    <p class="muted small" id="fairNote" style="margin:14px 0 0">Activity such as copying and switching tabs is recorded to keep results fair.</p>
     <ol class="steps" aria-label="How it works">
       <li>Pick an answer and say how sure you are.</li>
       <li>Wrong? Try again. Each try unlocks one hint.</li>
-      <li>Missed questions? come back once at the end.</li>
+      <li>Missed a question? Try a fresh version of it at the end.</li>
     </ol>
-    <p class="muted small" id="fairNote" style="margin:18px 0 0">Activity such as copying and switching tabs is recorded to keep results fair.</p>
-    ${feedbackNotice(d)}
     <h2>Pick a topic</h2>
     ${Object.keys(d.r).length ? overallHtml().replace('class="ov"', 'class="ov" style="margin:-4px 0 18px"') : ""}
-    <div class="grid">${cards}</div>`;
+    <div class="grid">${cards}</div>
+    ${feedbackNotice(d)}`;
   app.querySelectorAll("[data-topic]").forEach(b => b.addEventListener("click", () => go("session", b.dataset.topic)));
+  if ($("#startBtn")) $("#startBtn").addEventListener("click", () => go("session", nx.t.id));
   if ($("#fbOpen")) $("#fbOpen").addEventListener("click", () => go("feedback"));
 }
 
 /* ---------- session ---------- */
 let S = null;
+/* A topic left part way picks up where the student stopped: only the questions not met yet are
+   served, numbered after the ones already done. A finished topic, or a new one, serves all of them. */
 function startSession(topicId) {
-  const qs = shuffle(QUESTIONS.filter(q => q.topic === topicId));
-  S = { topic: TOPICS.find(t => t.id === topicId), queue: qs, i: 0, phase: "main", results: [], retry: [] };
-  postEvent("start", S.topic, qs.length);
+  const d = load(), all = topicQs(topicId), left = all.filter(q => !d.r[q.id]);
+  const resume = left.length > 0 && left.length < all.length;
+  S = { topic: TOPICS.find(t => t.id === topicId), queue: shuffle(resume ? left : all), i: 0, phase: "main", results: [], retry: [], offset: resume ? all.length - left.length : 0 };
+  postEvent("start", S.topic, all.length);
   showQuestion();
 }
 function showQuestion() {
@@ -492,20 +521,20 @@ function showQuestion() {
   const st = { tried: new Set(), attempts: 0, hints: 0, shown: false, done: false, t0: Date.now(), conf: null, quick: 0, first: null, pos: S.i + 1 };
   if (S.cleanup) S.cleanup();
   const T = { shown: Date.now(), copies: 0, awayMs: 0, awayStart: null, lastReturn: null };
-  const prose = q.options.some(o => o.length > 28);
+  const prose = q.options.some(o => o.length > 28), off = S.phase === "main" ? (S.offset || 0) : 0;
   app.innerHTML = `
-    <div class="qmeta"><span>${esc(S.topic.name)}${second ? " · second chance" : S.phase === "retry" ? " · retry" : ""}</span><span>Question ${S.i + 1} of ${S.queue.length}</span></div>
-    <div class="bar"><i style="width:${100 * S.i / S.queue.length}%"></i></div>
+    <div class="qmeta"><span>${esc(S.topic.name)}${second ? " · second chance" : S.phase === "retry" ? " · retry" : ""}</span><span>Question ${off + S.i + 1} of ${off + S.queue.length}</span></div>
+    <div class="bar"><i style="width:${100 * (off + S.i) / (off + S.queue.length)}%"></i></div>
     ${overallHtml()}
     <div class="card">
       <p class="qtext">${esc(q.q)}</p>
       ${q.code ? `<pre>${esc(q.code)}</pre>` : ""}
       ${figHtml(q.fig)}
       <form id="f" novalidate>
-        <fieldset id="opts"><legend>Your answer</legend>
+        <fieldset id="opts"><legend>${second ? "Your answer" : "1. Your answer"}</legend>
           ${order.map(i => `<label class="opt${prose ? " prose" : ""}" data-i="${i}"><input type="radio" name="o" value="${i}"><span>${esc(q.options[i])}</span></label>`).join("")}
         </fieldset>
-        ${second ? "" : `<fieldset id="conf" style="margin-top:12px"><legend>How sure are you?</legend>
+        ${second ? "" : `<fieldset id="conf" style="margin-top:12px"><legend>2. How sure are you?</legend>
           <div class="chips">
             <label><input type="radio" name="c" value="2">Sure</label>
             <label><input type="radio" name="c" value="1">Not sure</label>
@@ -516,7 +545,7 @@ function showQuestion() {
           <button class="btn ghost" type="button" id="hintBtn" hidden></button>
           <button class="btn ghost" type="button" id="giveBtn" hidden>Show the solution</button>
         </div>
-        <p class="lock" id="lock">${second ? "One try this time. No hints." : "Hints and the solution stay locked until you commit an answer."}</p>
+        <p class="lock" id="lock" aria-live="polite">${second ? "One try this time. No hints." : "Hints and the solution stay locked until you commit an answer."}</p>
       </form>
       <div id="fb" aria-live="polite"></div>
     </div>`;
@@ -535,7 +564,16 @@ function showQuestion() {
     const flag = integrityFlag({ copies: T.copies, awaySec, sinceReturnSec: st.lastCommit ? st.lastCommit.sinceReturnSec : 0, correct: !!(st.lastCommit && st.lastCommit.ok) });
     return [T.copies, Math.round(awaySec), Math.round(st.firstCommitSec || 0), attemptNo, flag ? 1 : 0];
   };
-  const ready = () => { commit.disabled = st.done || !f.o.value || (!second && st.attempts === 0 && !f.c.value); };
+  /* Commit needs an answer and, on the first try, a confidence. Say which one is missing, so a
+     greyed-out button never looks broken. */
+  const ready = () => {
+    const needConf = !second && st.attempts === 0 && !!f.o.value && !f.c.value;
+    commit.disabled = st.done || !f.o.value || needConf;
+    if (!second) { $("#conf").classList.toggle("want", needConf); }
+    if (st.done) return;
+    if (needConf) { lock.textContent = "Now choose how sure you are. Then Commit answer opens."; lock.classList.add("need"); }
+    else if (lock.classList.contains("need")) { lock.classList.remove("need"); st.attempts ? updateUnlocks() : (lock.textContent = "Hints and the solution stay locked until you commit an answer."); }
+  };
   f.addEventListener("change", ready);
   const note = (cls, title, text, extra = "") => { fb.insertAdjacentHTML("beforeend", `<div class="note ${cls}"><b>${esc(title)}</b>${esc(text)}${extra}</div>`); };
   const showWhy = title => note("why", title, q.why, figHtml(q.whyFig));
@@ -563,10 +601,13 @@ function showQuestion() {
       if (!st.first) S.retry.push(q);
     }
     const last = S.i === S.queue.length - 1;
+    // the topic counts as finished once every question in it has been met, even if the student
+    // then leaves during the second chance
+    if (last && S.phase === "main") { const dd = load(); if (topicMet(dd, S.topic)) postEvent("finish", S.topic, topicQs(S.topic.id).length); }
     if (last && S.phase === "main" && S.retry.length) {
       fb.insertAdjacentHTML("beforeend", `<p class="muted" style="margin:14px 0 0">You missed ${S.retry.length} question${S.retry.length > 1 ? "s" : ""}. Try again gives you a fresh version of each, with no hints.</p><div class="row"><button class="btn" id="retry">Let's try again</button><button class="btn ghost" id="change">Change topic</button></div>`);
       $("#retry").addEventListener("click", startRetry); $("#retry").focus();
-      $("#change").addEventListener("click", () => { postEvent("finish", S.topic, S.results.filter(r => !r.second).length); go("home"); });
+      $("#change").addEventListener("click", () => go("home"));
     } else {
       fb.insertAdjacentHTML("beforeend", `<div class="row"><button class="btn" id="next">${last ? "See my result" : "Next question"}</button></div>`);
       $("#next").addEventListener("click", next); $("#next").focus();
@@ -665,18 +706,20 @@ function maybePopup() {
   $("#popRetry").focus();
 }
 function sessionEnd() {
-  const main = S.results.filter(r => !r.second), sec = S.results.filter(r => r.second);
-  const own = main.filter(r => r.first).length, shown = main.filter(r => r.shown).length;
-  const worked = main.length - own - shown, rec = sec.filter(r => r.ok).length;
-  postEvent("finish", S.topic, main.length);
+  // numbers for the whole topic from the latest try at each question, so a topic finished over
+  // two visits shows all of it
+  const dl = load(), recs = {}; topicQs(S.topic.id).forEach(q => { if (dl.l[q.id]) recs[q.id] = dl.l[q.id]; });
+  const sum = summarise(recs), sec = S.results.filter(r => r.second), n = sum.n;
+  const own = sum.own, shown = sum.shown, worked = sum.worked, rec = sec.filter(r => r.ok).length;
+  if (topicMet(dl, S.topic)) postEvent("finish", S.topic, topicQs(S.topic.id).length);
   const askFb = load().fb === undefined;
   const line = shown === 0 ? "You never needed the solution in this topic."
-    : `You needed the solution for ${shown} of ${main.length} questions.`;
+    : `You needed the solution for ${shown} of ${n} questions.`;
   app.innerHTML = `
     <h1>${esc(S.topic.name)}: done</h1>
     <p class="lead">${line}${sec.length ? ` On the second chance you got ${rec} of ${sec.length} right.` : ""}</p>
     <div class="stats">
-      <div class="stat"><b>${own}/${main.length}</b><small>right on the first try</small></div>
+      <div class="stat"><b>${own}/${n}</b><small>right on the first try</small></div>
       <div class="stat"><b>${worked}</b><small>solved after a hint or retry</small></div>
       <div class="stat"><b>${shown}</b><small>needed the solution</small></div>
       ${sec.length ? `<div class="stat"><b>${rec}/${sec.length}</b><small>recovered on second chance</small></div>` : ""}
@@ -727,7 +770,7 @@ function retryHtml(d) {
 }
 function report() {
   const d = load(), s = summarise(d.l);
-  if (!s.n) { app.innerHTML = `<h1>My report</h1><p class="lead">Nothing yet. Finish a topic and your numbers appear here.</p><div class="row"><button class="btn" id="b">Start practising</button></div>`; $("#b").addEventListener("click", () => go("home")); return; }
+  if (!s.n) { app.innerHTML = `<h1>My report</h1><p class="lead">Nothing yet. Answer a question and your numbers appear here.</p><div class="row"><button class="btn" id="b">Start practising</button></div>`; $("#b").addEventListener("click", () => go("home")); return; }
   const rows = TOPICS.map(t => {
     const rec = {}; QUESTIONS.filter(q => q.topic === t.id && d.l[q.id]).forEach(q => rec[q.id] = d.l[q.id]);
     const x = summarise(rec); if (!x.n) return "";
@@ -753,6 +796,7 @@ function teacher() {
   app.innerHTML = `
     <h1>Teacher view</h1>
     ${CONFIG.sheetUrl ? `<p class="lead">Class results arrive automatically in a private sheet. <a href="${CONFIG.sheetUrl}" target="_blank" rel="noopener">Open the class sheet</a> (only people the owner has shared it with can open it).</p>` : `<p class="lead">Class collection is switched off.</p>`}
+    <p>To try the student view without adding rows to the sheet, <a href="${esc(location.pathname)}?preview" id="prevLink">open a preview</a>. Answers in a preview stay on that device.</p>
     <div class="row"><button class="btn ghost" id="out2">Sign out</button></div>`;
   $("#out2").addEventListener("click", () => { setTeacher(false); go("home"); });
 }
